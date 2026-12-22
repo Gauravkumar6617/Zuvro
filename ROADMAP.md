@@ -11,9 +11,9 @@ The goal is **exposure to many industry concepts**, not mastery of each. Build t
 | Phase | Build | Main concepts |
 |---|---|---|
 | 0 | Foundation | Containers, migrations, CI |
-| 1 | Auth | JWT, password hashing, rate limiting |
-| 2 | Catalog | Caching, indexing, MongoDB |
-| 3 | Booking | Concurrency, locking, constraints |
+| 1 | Booking core | Concurrency, locking, constraints |
+| 2 | Auth | JWT, password hashing, rate limiting |
+| 3 | Catalog | Caching, indexing, MongoDB |
 | 4 | Payment | Tokenization, idempotency, webhooks |
 | | **Working product** | |
 | 5 | Realtime | Rust, WebSockets, pub/sub |
@@ -38,44 +38,47 @@ The goal is **exposure to many industry concepts**, not mastery of each. Build t
 
 **Done when:** a fresh clone starts with one command and no outside database.
 
-## Phase 1: Auth
+## Phase 1: Booking core
+
+The heart of the project. Take your time here. Use one made-up trip and fake user IDs, so it does not wait for auth or catalog.
+
+- [ ] Redis container in Compose
+- [ ] Hold seats in Redis for 5 minutes, reserving all legs together with a Lua script
+- [ ] Bookings table with the overlap constraint from the README
+- [ ] Booking states: `PENDING`, `CONFIRMED`, `CANCELLED`
+- [ ] Background job that cancels expired `PENDING` bookings
+- [ ] The seat 12 test: 500 simultaneous requests for one seat, with Redis holds on and off
+- [ ] Test: the same seat sold on two separate legs
+
+**Done when:** exactly one of the 500 requests succeeds and the other 499 get a clean `409`, every time, including with Redis holds switched off.
+
+**Learn:** race conditions, optimistic and pessimistic locking, and why a cache cannot be the source of truth.
+
+## Phase 2: Auth
 
 - [ ] Signup and login, with Argon2 password hashing
 - [ ] Access tokens, plus refresh tokens that rotate and can be revoked
 - [ ] Roles: passenger, operator, admin
 - [ ] Rate limit login in nginx
 - [ ] Sign tokens with RS256, so other services hold only the public key and cannot create tokens
+- [ ] Booking takes the user from the token instead of a fake ID
 
 **Done when:** a protected endpoint accepts a valid token and rejects an expired or altered one, and a revoked refresh token no longer works.
 
 **Learn:** why JWTs are hard to revoke, and how short lifetimes reduce that problem.
 
-## Phase 2: Catalog
+## Phase 3: Catalog
 
 - [ ] Routes with ordered stops, buses and trips in Postgres
 - [ ] Trip search with pagination and the right indexes
 - [ ] Redis cache for search results
 - [ ] Bus layouts, amenities and reviews in MongoDB
 - [ ] Seed script with realistic sample data
+- [ ] Booking uses real catalog trips instead of the made-up one
 
 **Done when:** you can show the same search with and without the index, and with and without the cache, with timings.
 
 **Learn:** cache invalidation, reading `EXPLAIN ANALYZE`, and when a document database helps.
-
-## Phase 3: Booking
-
-The heart of the project. Take your time here.
-
-- [ ] Hold seats in Redis for 5 minutes, reserving all legs together with a Lua script
-- [ ] Bookings table with the overlap constraint from the README
-- [ ] Booking states: `PENDING`, `CONFIRMED`, `CANCELLED`
-- [ ] Background job that cancels expired `PENDING` bookings
-- [ ] Test: 500 simultaneous requests for one seat
-- [ ] Test: the same seat sold on two separate legs
-
-**Done when:** exactly one of the 500 requests succeeds, every time, including with Redis holds switched off.
-
-**Learn:** race conditions, optimistic and pessimistic locking, and why a cache cannot be the source of truth.
 
 ## Phase 4: Payment
 
@@ -137,7 +140,7 @@ Read chapters 1–10 of [The Rust Book](https://doc.rust-lang.org/book/) before 
 - [ ] Put the shard number in the booking ID, so a booking can be found without searching both
 - [ ] "My bookings" reads both shards and merges the results
 
-**Done when:** the Phase 3 tests still pass, and bookings are spread over both shards.
+**Done when:** the Phase 1 tests still pass, and bookings are spread over both shards.
 
 **Learn:** choosing a shard key, hot shards, and why adding a third shard later is painful.
 

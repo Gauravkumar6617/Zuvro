@@ -134,6 +134,72 @@ Realtime only broadcasts. If it goes down, live updates stop but booking still w
 2. Tracking saves each one to Cassandra and publishes the latest on Redis.
 3. Realtime sends it to everyone following that bus.
 
+## System design
+
+Written in simple words, using topics from the [System Design Primer](https://github.com/donnemartin/system-design-primer). The [Architecture](#architecture) diagram above is the goal. This section starts from what runs today.
+
+### What exists today
+
+```mermaid
+flowchart LR
+    B[Browser] -->|port 8080| G[nginx gateway]
+    G -->|/api/auth/| A[auth - one FastAPI process]
+    A -->|up to 8 connections| PG[(Postgres)]
+```
+
+nginx is the front door, also called a [reverse proxy](https://github.com/donnemartin/system-design-primer#reverse-proxy-web-server). The browser only talks to nginx, and nginx passes the request to auth. The only endpoint is `/health`, which checks that Postgres answers.
+
+There is one copy of each part, so if any one stops, the whole app stops. That is fine for now.
+
+### How a seat hold works (planned)
+
+Think of a shop. Redis is the "reserved" sticky note on an item. Postgres is the sales book. The note is fast and helpful, but only the book decides who owns the item.
+
+1. **Hold.** You pick seat 12. Booking writes one Redis key per leg of your journey, only if none of them exist yet. Each key deletes itself after 5 minutes. A small Lua script does the check and the write as one step, so nobody can slip in between.
+2. **Taken.** Anyone else who tries an overlapping leg gets `409 Seat taken` straight away, without touching Postgres.
+3. **Checkout.** Booking inserts a `PENDING` row in Postgres. The [overlap rule](#selling-one-seat-twice-correctly) refuses it if another active booking has the same trip, the same seat and an overlapping leg.
+4. **Finish.** Payment turns the row into `CONFIRMED`. If payment fails or takes too long, it becomes `CANCELLED` and the seat is free again.
+
+| What goes wrong | Why the seat is still sold only once |
+|---|---|
+| Redis restarts and forgets a hold | Two people may reach checkout, but Postgres accepts only one |
+| A hold expires while you are paying | Your `PENDING` row already blocks the seat |
+| Two inserts arrive at the same moment | Postgres makes one wait for the other, then rejects the loser |
+
+Checking first with `SELECT` and then inserting is not safe: two requests can both see "free" before either one writes. The rule has to live in the database.
+
+### What breaks as users grow
+
+"Users" here means people online at the same time. Assuming each sends one request every 10 seconds, that is about 100, 10,000 and 100,000 requests per second. These are estimates to be replaced by load test results.
+
+| Users | What breaks first | Fix | Primer topic |
+|---|---|---|---|
+| **1k** | Everyone repeats the same searches, and Postgres does the same work each time | Add indexes, and keep search results in Redis for a short time | [Cache-aside](https://github.com/donnemartin/system-design-primer#cache-aside) |
+| **1k** | One bot or a burst of clicks uses up the 8 database connections | Rate limit each client in nginx and reply `429` | [Reverse proxy](https://github.com/donnemartin/system-design-primer#reverse-proxy-web-server) |
+| **100k** | One gateway and one copy of each service cannot keep up | Run several copies behind a load balancer | [Horizontal scaling](https://github.com/donnemartin/system-design-primer#horizontal-scaling) |
+| **100k** | One Postgres server handles every read and write | Send searches to read replicas. Keep bookings on the primary | [Replication](https://github.com/donnemartin/system-design-primer#master-slave-replication) |
+| **100k** | Requests wait for slow work such as sending emails | Put the work in RabbitMQ and reply without waiting | [Message queues](https://github.com/donnemartin/system-design-primer#message-queues) |
+| **1M** | Too many writes for one primary, and replicas only help reads | Split bookings by `trip_id` | [Sharding](https://github.com/donnemartin/system-design-primer#sharding) |
+| **1M** | A huge crowd wants one popular bus | Waiting room: let people in a few at a time | [Back pressure](https://github.com/donnemartin/system-design-primer#back-pressure) |
+
+The primer has no section on rate limiting or waiting rooms, so those two rows link to the closest topic.
+
+Three things to remember:
+
+- **nginx has a limit today.** It allows 1,024 connections, and each request it passes on uses two: one to the browser and one to auth. So it can handle about 500 requests at once.
+- **Replicas run slightly behind.** A replica may show seat 12 as free just after it was sold. That is fine for a search page, but never for deciding a sale.
+- **Sharding does not help one popular bus.** All its seats live on the same shard. The waiting room helps, because a 40-seat bus does not need 100,000 people in checkout.
+
+A popular bus can cause trouble at any size, even with 1k users.
+
+### What to build next
+
+1. **Booking core.** Redis holds, the bookings table with the overlap rule, and the job that cancels expired `PENDING` rows. Use one made-up trip and fake user IDs, so it does not wait for auth or catalog.
+2. **The seat 12 test.** 500 users try to book seat 12 on the same trip and legs at once. Run it many times, with Redis holds on and off. It passes only if exactly 1 succeeds, the other 499 get a clean `409`, and the database has 1 active booking.
+3. **Everything else,** following [ROADMAP.md](ROADMAP.md). Add each fix from the table when a load test shows it is needed.
+
+Running the test with holds off matters most. It proves that Postgres protects the seat, not Redis.
+
 ## Why each technology
 
 | Technology | Used for | Needed at this scale? |
@@ -175,6 +241,7 @@ curl http://localhost:8080/api/auth/health
 | Variable | Meaning |
 |---|---|
 | `DATABASE_URL` | Postgres connection string |
+| `REDIS_URL` | Redis connection string |
 | `JWT_SECRET_KEY` | Secret for signing tokens. Generate one with `openssl rand -hex 32` |
 | `JWT_ALGORITHM` | Signing algorithm, `HS256` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Access token lifetime |
