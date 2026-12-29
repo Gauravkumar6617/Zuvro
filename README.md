@@ -4,7 +4,7 @@ A bus ticket booking system built with microservices. Its core problem: **when m
 
 Zuvro is a learning project. Some technologies are here for hands-on exposure rather than because this scale needs them, and [Why each technology](#why-each-technology) says which.
 
-> **Status: early development.** Only the gateway and the auth service's health check exist today. Everything else below is the planned design. See [ROADMAP.md](ROADMAP.md) for progress.
+> **Status: early development.** Only the gateway and the auth service exist today. Everything else below is the planned design. See [ROADMAP.md](ROADMAP.md) for progress.
 
 ## Architecture
 
@@ -38,8 +38,8 @@ flowchart LR
 
 | Service | Responsibility | Stores data in | Status |
 |---|---|---|---|
-| gateway | Single entry point, routing, rate limiting | none | Routing only |
-| auth | Signup, login, tokens, roles | Postgres | Health check only |
+| gateway | Single entry point, routing, rate limiting | none | Routing, login rate limit |
+| auth | Signup, login, tokens, roles | Postgres | Working |
 | catalog | Buses, routes, trips, search, reviews | Postgres, MongoDB, Redis cache | Planned |
 | booking | Seat holds, bookings, tickets | Redis, sharded Postgres | Planned |
 | payment | Sandbox payments, refunds | Postgres | Planned |
@@ -147,7 +147,7 @@ flowchart LR
     A -->|up to 8 connections| PG[(Postgres)]
 ```
 
-nginx is the front door, also called a [reverse proxy](https://github.com/donnemartin/system-design-primer#reverse-proxy-web-server). The browser only talks to nginx, and nginx passes the request to auth. The only endpoint is `/health`, which checks that Postgres answers.
+nginx is the front door, also called a [reverse proxy](https://github.com/donnemartin/system-design-primer#reverse-proxy-web-server). The browser only talks to nginx, and nginx passes the request to auth. Auth handles signup, login, tokens and roles, and `/health` checks that Postgres answers.
 
 There is one copy of each part, so if any one stops, the whole app stops. That is fine for now.
 
@@ -221,14 +221,15 @@ You need Docker with Compose, and a Postgres database.
 ```bash
 git clone https://github.com/Gauravkumar6617/Zuvro.git
 cd Zuvro
-cp .env.example .env      # then fill in your own values
+cp .env.example service/auth_service/.env      # then fill in your own values
+
+# Create the key that signs tokens
+printf '\nJWT_PRIVATE_KEY=%s\n' "$(openssl genrsa 2048 | base64 | tr -d '\n')" >> service/auth_service/.env
+
+# Create the tables. Run this again whenever a migration is added
+docker compose run --rm --build auth alembic upgrade head
+
 docker compose up --build
-```
-
-Create the auth schema in your database once:
-
-```sql
-CREATE SCHEMA IF NOT EXISTS auth_service;
 ```
 
 Check that it works:
@@ -238,13 +239,29 @@ curl http://localhost:8080/api/auth/health
 # {"service":"auth","db":"connected","schema_found":true}
 ```
 
+Try the endpoints at <http://localhost:8080/api/auth/docs>.
+
+| Endpoint | What it does |
+|---|---|
+| `POST /signup` | Creates a passenger account |
+| `POST /login` | Returns an access token and a refresh token. 5 wrong passwords lock the account for 15 minutes |
+| `POST /refresh` | Swaps a refresh token for a new pair. Using an old one again ends that login |
+| `POST /logout` | Revokes the refresh token |
+| `GET /me` | The logged-in user |
+| `PATCH /users/{id}/role` | Admins only. Sets passenger, operator or admin |
+
+Make the first admin by hand, in SQL:
+
+```sql
+UPDATE auth_service.users SET role = 'admin' WHERE email = 'you@example.com';
+```
+
 | Variable | Meaning |
 |---|---|
 | `DATABASE_URL` | Postgres connection string |
-| `REDIS_URL` | Redis connection string |
-| `JWT_SECRET_KEY` | Secret for signing tokens. Generate one with `openssl rand -hex 32` |
-| `JWT_ALGORITHM` | Signing algorithm, `HS256` |
+| `JWT_PRIVATE_KEY` | RSA key that signs tokens (RS256), base64-encoded. Only auth has it |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Access token lifetime |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | How long a login lasts. Default 7 |
 
 ## Project structure
 
@@ -257,9 +274,15 @@ Zuvro/
     └── auth_service/
         ├── Dockerfile
         ├── requirements.txt
+        ├── test_auth.py
+        ├── migrations/      # Alembic
         └── app/
             ├── main.py
-            └── core/        # settings and database
+            ├── core/          # settings, database, tokens
+            ├── model/         # tables
+            ├── schema/        # request and response shapes
+            ├── repositories/  # queries
+            └── router/        # endpoints
 ```
 
 Each new service gets its own folder under `service/`.

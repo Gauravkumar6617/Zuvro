@@ -2,10 +2,11 @@ services:
   auth:
     build: ./service/auth_service
     env_file:
-      - .env
+      - ./service/auth_service/.env
     volumes:
       - ./service/auth_service/app:/app/app
-    command: uvicorn app.main:app --host 0.0.0.0 --port 3000 --reload
+    # nginx strips /api/auth; --root-path lets /api/auth/docs find its files
+    command: uvicorn app.main:app --host 0.0.0.0 --port 3000 --root-path /api/auth --reload
 
   gateway:
     image: nginx:alpine

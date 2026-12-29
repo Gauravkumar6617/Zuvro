@@ -29,11 +29,11 @@ The goal is **exposure to many industry concepts**, not mastery of each. Build t
 - [x] Auth service skeleton with a database health check
 - [x] nginx gateway and Docker Compose
 - [x] `.gitignore` and `.env.example`
-- [ ] Pin versions in `requirements.txt`
-- [ ] Load settings in `config.py`, failing at startup if one is missing
-- [ ] Fill in `.dockerignore`
+- [x] Pin versions in `requirements.txt`
+- [x] Load settings in `config.py`, failing at startup if one is missing
+- [x] Fill in `.dockerignore`
 - [ ] Local Postgres container in Compose
-- [ ] Alembic migrations
+- [x] Alembic migrations
 - [ ] GitHub Actions running tests on each push
 
 **Done when:** a fresh clone starts with one command and no outside database.
@@ -56,11 +56,11 @@ The heart of the project. Take your time here. Use one made-up trip and fake use
 
 ## Phase 2: Auth
 
-- [ ] Signup and login, with Argon2 password hashing
-- [ ] Access tokens, plus refresh tokens that rotate and can be revoked
-- [ ] Roles: passenger, operator, admin
-- [ ] Rate limit login in nginx
-- [ ] Sign tokens with RS256, so other services hold only the public key and cannot create tokens
+- [x] Signup and login, with Argon2 password hashing
+- [x] Access tokens, plus refresh tokens that rotate and can be revoked
+- [x] Roles: passenger, operator, admin
+- [x] Rate limit login in nginx
+- [x] Sign tokens with RS256, so other services hold only the public key and cannot create tokens
 - [ ] Booking takes the user from the token instead of a fake ID
 
 **Done when:** a protected endpoint accepts a valid token and rejects an expired or altered one, and a revoked refresh token no longer works.
