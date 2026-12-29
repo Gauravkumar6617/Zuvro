@@ -1,11 +1,10 @@
-import os
 from sqlalchemy import MetaData, create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-DATABASE_URL = os.environ["DATABASE_URL"]
+from .config import settings
 
 engine = create_engine(
-    DATABASE_URL,
+    str(settings.DATABASE_URL),
     pool_size=3,            # Small warm pool per worker (~3–5 is usually enough)
     max_overflow=5,         # Burst cap during spikes (max 8 sockets/worker)
     pool_timeout=30,        # Seconds to wait for a pool slot before raising TimeoutError

@@ -2,8 +2,10 @@ from fastapi import FastAPI , Depends
 from .core.database import get_db
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from .router.authRouter import router
 
-app=FastAPI()
+app=FastAPI(title="Zuvro auth")
+app.include_router(router)
 
 @app.get("/health")
 def check_db_health(db:Session=Depends(get_db)):
